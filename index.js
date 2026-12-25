@@ -56,6 +56,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ENTRIES = 64;
 const MAX_GROUPS = 4;
 const MAX_OUTPUT_TOKENS = 700;
+// Reasoning routes spend part of the completion budget before the JSON answer.
+const REASONING_OUTPUT_TOKENS = 4096;
 const TIMEOUT_MS = 45_000;
 
 /* ------------------------------------------------------------------ helpers */
@@ -332,9 +334,6 @@ async function complete(scope, prompt, signal) {
     messages,
     maxTokens: MAX_OUTPUT_TOKENS,
   };
-  // Filing labels needs no deliberation, and a thinking budget would eat the
-  // whole output allowance before a single character of the answer is emitted.
-  request.reasoningEffort = 'off';
 
   let text = '';
   let finish = null;
@@ -348,15 +347,45 @@ async function complete(scope, prompt, signal) {
     }
   };
 
-  // `prepareCall` validates the route and freezes the resolved config; the
-  // prepared stream only accepts exactly that config, so hand it back as-is.
+  // Filing labels needs no deliberation: pick the cheapest effort this exact
+  // model advertises. An effort it does not list is rejected before dispatch.
+  // `prepareCall` freezes the resolved config; hand it back to the stream as-is.
   let prepared = null;
-  if (typeof llm.prepareCall === 'function') prepared = await llm.prepareCall(request, signal);
+  if (typeof llm.prepareCall === 'function') {
+    prepared = await llm.prepareCall(request, signal, (controls, info) => {
+      const efforts = info.reasoning && Array.isArray(info.reasoning.efforts)
+        ? info.reasoning.efforts.map((effort) => effort.id)
+        : [];
+      const effort = ['off', 'none', 'minimal', 'low'].find((id) => efforts.includes(id));
+      const thinks = info.reasoning !== undefined && effort !== 'off';
+      const modelDefault = info.defaultMaxTokens ?? REASONING_OUTPUT_TOKENS;
+      const maxTokens = thinks
+        ? Math.max(MAX_OUTPUT_TOKENS, Math.min(modelDefault, REASONING_OUTPUT_TOKENS))
+        : MAX_OUTPUT_TOKENS;
+      return {
+        ...controls,
+        maxTokens,
+        ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      };
+    });
+  }
   if (prepared && typeof prepared.stream === 'function') await consume(prepared.stream(prepared.config));
-  else await consume(llm.stream(request));
+  else {
+    // Older runtimes have no prepareCall; their adapters accepted this hint.
+    request.reasoningEffort = 'off';
+    await consume(llm.stream(request));
+  }
 
   if (finish && isRecord(finish.reason)) {
     const kind = finish.reason.kind;
+    if (kind === 'error') {
+      const failure = isRecord(finish.reason.failure) ? finish.reason.failure : {};
+      const label = [failure.code, failure.status].filter((part) => part !== undefined && part !== null && part !== '').join('/');
+      const detail = typeof failure.message === 'string' && failure.message ? failure.message : 'no detail';
+      const error = new Error(`the model call failed${label ? ` (${label})` : ''}: ${detail}`);
+      error.failure = { code: failure.code, status: failure.status };
+      throw error;
+    }
     if (kind && kind !== 'stop' && kind !== 'max-tokens') throw new Error(`the model stopped early (${kind})`);
   }
   return { text, model: `${selection.provider}/${selection.model}`, seen: Array.from(seen).join('+') };
@@ -413,6 +442,10 @@ async function classify(scope, payload, signal) {
     };
   } catch (error) {
     const aborted = deadline.signal.aborted || (signal && signal.aborted);
+    const failure = isRecord(error) && isRecord(error.failure) ? error.failure : {};
+    const label = [failure.code, failure.status].filter((part) => part !== undefined && part !== null && part !== '').join('/');
+    const message = describeError(error).replace(/\s+/g, ' ').slice(0, 300);
+    logHost(`classify: failed (${aborted ? 'timeout' : (label || 'model-failed')}): ${message}`);
     return refusal(aborted ? 'timeout' : 'model-failed', describeError(error));
   } finally {
     clearTimeout(timer);

@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的侧栏入口会越装越多。这个插件给顶部那一列加上排序、隐藏和分组，下面的会话和工作区就不会被挤掉。
 
-![界面预览：左右树与自动分类](https://raw.githubusercontent.com/QIUZAIYOU/dsh-panel-control/v0.10.7/assets/screenshot-panel.png)
+![界面预览：左右树与自动分类](https://raw.githubusercontent.com/QIUZAIYOU/dsh-panel-control/v0.10.8/assets/screenshot-panel.png)
 
 *界面预览 · 示例数据*
 
@@ -21,7 +21,7 @@ DeepSeek Harness 的侧栏入口会越装越多。这个插件给顶部那一列
 
 侧栏分组效果：
 
-![侧栏分组效果](https://raw.githubusercontent.com/QIUZAIYOU/dsh-panel-control/v0.10.7/assets/screenshot-sidebar-groups.png)
+![侧栏分组效果](https://raw.githubusercontent.com/QIUZAIYOU/dsh-panel-control/v0.10.8/assets/screenshot-sidebar-groups.png)
 
 设置页从上到下是：标题与提示、自动分类、分组树、侧栏布局、诊断。侧栏导航里的「面板管理」和 **设置 → 面板管理** 打开同一套界面。
 
@@ -33,7 +33,7 @@ DeepSeek Harness 的侧栏入口会越装越多。这个插件给顶部那一列
 
 ```bash
 cd C:/Users/<you>/.dsh/profiles/desktop
-npm install dsh-panel-control@0.10.7
+npm install dsh-panel-control@0.10.8
 ```
 
 把包名加进同一目录 `package.json` 的 `dsh.profile.bundles`：
@@ -59,6 +59,7 @@ npm install dsh-panel-control@0.10.7
 - **界面改了却没变化**：页面可能还在用旧的 bundle revision，重载一次。
 - **改了代码没反应**：确认 `BUILD_STAMP` 与 `package.json` 版本一致，再运行 `npm run check`。
 - **更新插件或折叠侧栏后，面板行只剩图标、名字空了**：0.10.7 修好了。旧版本改名字时换掉了宿主渲染的名字节点，插件一更新或侧栏一折叠，宿主重绘后那一行就没有名字，重载页面才回来。升到 0.10.7 即可。
+- **设置里自动分类只报「模型调用失败，稍后再试一次。」**：0.10.8 修好了。旧版不管当前模型支持哪些档位，都给分类请求写死 `reasoningEffort: 'off'`；模型只声明了 `low`、`medium`、`high` 时，请求还没发到服务商就被宿主拒掉。新版挑模型支持的最低档位，推理模型也会给思考过程留出输出额度。再失败就看 `host.log` 里的 `classify: failed (...)`，那里写了真实错误码和原因。
 - **更新时报「profile reload requires the root Include entry」或「这个插件正在使用中」**：DSH 桌面端更新链路的问题，按 [更新说明](docs/updating.md) 手动升级，别反复点「更新」。
 
 ## 开发
